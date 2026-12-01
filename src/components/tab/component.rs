@@ -1,6 +1,7 @@
 use super::style::{TabOrientation, TabPlacement, TabSize, TabVariant};
 use crate::merge_classes;
 use leptos::{
+    context::Provider,
     ev,
     html::{A, Div, Input},
     prelude::*,
@@ -75,6 +76,20 @@ pub(super) fn tab_dom_id(tabset_id: &str, key: &str) -> String {
 /// Stable DOM id for the panel controlled by one tab.
 pub(super) fn tab_panel_dom_id(tabset_id: &str, key: &str) -> String {
     format!("{tabset_id}-panel-{}", encode_tab_key(key))
+}
+
+/// Layout tabs are individual focus stops unless disabled.
+pub(super) fn layout_tab_tabindex(disabled: bool) -> i32 {
+    if disabled { -1 } else { 0 }
+}
+
+/// Controlled selection takes precedence over the layout-mode active prop.
+pub(super) fn tab_aria_selected(controlled: Option<bool>, active: bool) -> &'static str {
+    if controlled.unwrap_or(active) {
+        "true"
+    } else {
+        "false"
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -315,8 +330,6 @@ pub fn TabSet(
         focus_key: RwSignal::new_local(None),
         restore_focus: RwSignal::new(false),
     };
-    provide_context(context);
-
     let previous_selected = StoredValue::new(selected_key.get_untracked());
     Effect::new(move |_| {
         let selected = selected_key.get();
@@ -358,7 +371,7 @@ pub fn TabSet(
             data-tabset-id=move || context.id()
             data-tabset-selected=move || context.effective_selected_key()
         >
-            {children()}
+            <Provider value=context>{children()}</Provider>
         </div>
     }
 }
@@ -368,9 +381,12 @@ pub fn TabSet(
 /// A reactive Leptos wrapper for daisyUI's tabs component that provides
 /// navigation controls for organizing content into switchable panels.
 ///
+/// A `Tabs` list must contain only `Tab` children because it is a tablist.
+/// Place panels and other content outside the list.
+///
 /// ### Add to `input.css`
 /// ```css
-/// @source inline("tabs tab tab-active tab-disabled tabs-box tabs-border tabs-lift tabs-top tabs-bottom");
+/// @source inline("tabs tab tab-content tab-active tab-disabled tabs-box tabs-border tabs-lift tabs-xs tabs-sm tabs-md tabs-lg tabs-xl tabs-top tabs-bottom min-w-0 max-w-full flex-nowrap overflow-x-auto overscroll-x-contain max-h-full flex-col overflow-y-auto shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary forced-colors:focus-visible:outline-[Highlight]");
 /// ```
 ///
 /// ## Node References
@@ -405,7 +421,7 @@ pub fn Tabs(
         <div
             data-ld-pattern="Tabs"
             node_ref=node_ref
-            role=context.map(|_| "tablist")
+            role="tablist"
             aria-label=move || context.map(|context| context.label.get())
             aria-orientation=move || {
                 context.map(|context| context.orientation.get().as_str())
@@ -442,11 +458,8 @@ pub fn Tabs(
 /// - `node_ref` - References the anchor element ([HTMLAnchorElement](https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement))
 #[component]
 pub fn Tab(
-    /// Stable key. Required inside a controlled [`TabSet`]; a `Tab` that
-    /// sees a `TabSet` context but has no `tab_key` (including one seen
-    /// via context leaking to a later sibling on the same page, a known
-    /// Leptos non-island-component quirk) renders as an uncontrolled tab
-    /// instead of panicking.
+    /// Stable key. Required inside a controlled [`TabSet`]. Missing keys
+    /// or keys outside a `TabSet` fall back to layout mode instead of panicking.
     #[prop(optional, into)]
     tab_key: Option<String>,
 
@@ -469,20 +482,10 @@ pub fn Tab(
     /// Tab label content
     children: Children,
 ) -> impl IntoView {
-    // `use_context` walks the reactive owner chain, and a plain
-    // (non-island) `#[component]` never opens an owner boundary of its
-    // own (leptos_macro only inserts one for islands) - so a `TabSet`
-    // higher up the page can leave its `TabSetContext` visible to every
-    // *sibling* rendered later in the same synchronous pass, not just to
-    // its own children. A `Tab` with no `tab_key` sitting anywhere after
-    // an unrelated `TabSet` on the same page therefore sees `Some`
-    // context despite never being nested inside one (ldui-d2hg). Treat
-    // that combination as "not actually controlled" rather than a
-    // programmer error: crashing the whole wasm app over an ambient
-    // context leak is worse than silently rendering an uncontrolled tab.
-    // A `tab_key` with no enclosing `TabSet` gets the same graceful
-    // treatment for the same reason - defense in depth against an assert
-    // ever taking down the app again.
+    // TabSet now scopes its context to its children with Provider, preventing
+    // the sibling context leak from ldui-d2hg. Keep both incomplete context/key
+    // combinations as belt-and-braces fallbacks: a missing key inside a TabSet
+    // or a key outside one renders in layout mode instead of crashing the app.
     let context = use_context::<TabSetContext>();
     let (context, tab_key) = match (context, tab_key) {
         (Some(context), Some(key)) => (Some(context), Some(key)),
@@ -513,27 +516,72 @@ pub fn Tab(
         on_cleanup(move || context.unregister(registration_id, &cleanup_tab_id));
     }
 
+    let aria_selected = move || {
+        let selected = context
+            .zip(tab_key)
+            .map(|(context, key)| context.is_selected(&key.get_value()));
+        tab_aria_selected(selected, active.get())
+    };
+    let tabindex = move || {
+        context.zip(tab_key).map_or_else(
+            || layout_tab_tabindex(disabled.get()),
+            |(context, key)| {
+                if context.is_roving_stop(&key.get_value()) {
+                    0
+                } else {
+                    -1
+                }
+            },
+        )
+    };
+    let on_keydown = move |event: ev::KeyboardEvent| {
+        if disabled.get_untracked() {
+            return;
+        }
+        let Some((context, key)) = context.zip(tab_key) else {
+            if matches!(event.key().as_str(), "Enter" | " " | "Spacebar") {
+                event.prevent_default();
+                if let Some(anchor) = node_ref.get_untracked() {
+                    anchor.click();
+                }
+            }
+            return;
+        };
+        let movement = match (context.orientation.get_untracked(), event.key().as_str()) {
+            (TabOrientation::Horizontal, "ArrowRight")
+            | (TabOrientation::Vertical, "ArrowDown") => Some(TabMove::Next),
+            (TabOrientation::Horizontal, "ArrowLeft") | (TabOrientation::Vertical, "ArrowUp") => {
+                Some(TabMove::Previous)
+            }
+            (_, "Home") => Some(TabMove::Home),
+            (_, "End") => Some(TabMove::End),
+            _ => None,
+        };
+        if let Some(movement) = movement {
+            event.prevent_default();
+            event.stop_propagation();
+            context.move_focus(&key.get_value(), movement);
+        } else if matches!(event.key().as_str(), "Enter" | " " | "Spacebar") {
+            event.prevent_default();
+            event.stop_propagation();
+            context.select(&key.get_value());
+        }
+    };
+
     view! {
         <a
             node_ref=node_ref
             id=tab_id
-            role=context.map(|_| "tab")
-            aria-selected=move || {
-                context.zip(tab_key).map(|(context, key)| {
-                    context.is_selected(&key.get_value()).to_string()
-                })
-            }
+            role="tab"
+            aria-selected=aria_selected
             aria-controls=panel_id
-            aria-disabled=move || context.map(|_| disabled.get().to_string())
-            tabindex=move || {
-                context.zip(tab_key).map(|(context, key)| {
-                    if context.is_roving_stop(&key.get_value()) { 0 } else { -1 }
-                })
-            }
+            aria-disabled=move || disabled.get().to_string()
+            tabindex=tabindex
             class=move || {
                 merge_classes!(
                     "tab",
-                    context.map_or("", |_| "shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary forced-colors:focus-visible:outline-[Highlight]"),
+                    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary forced-colors:focus-visible:outline-[Highlight]",
+                    context.map_or("", |_| "shrink-0"),
                     class
                 )
             }
@@ -560,32 +608,7 @@ pub fn Tab(
                     context.set_focused(&key.get_value());
                 }
             }
-            on:keydown=move |event: ev::KeyboardEvent| {
-                let Some((context, key)) = context.zip(tab_key) else {
-                    return;
-                };
-                if disabled.get_untracked() {
-                    return;
-                }
-                let movement = match (context.orientation.get_untracked(), event.key().as_str()) {
-                    (TabOrientation::Horizontal, "ArrowRight")
-                    | (TabOrientation::Vertical, "ArrowDown") => Some(TabMove::Next),
-                    (TabOrientation::Horizontal, "ArrowLeft")
-                    | (TabOrientation::Vertical, "ArrowUp") => Some(TabMove::Previous),
-                    (_, "Home") => Some(TabMove::Home),
-                    (_, "End") => Some(TabMove::End),
-                    _ => None,
-                };
-                if let Some(movement) = movement {
-                    event.prevent_default();
-                    event.stop_propagation();
-                    context.move_focus(&key.get_value(), movement);
-                } else if matches!(event.key().as_str(), "Enter" | " " | "Spacebar") {
-                    event.prevent_default();
-                    event.stop_propagation();
-                    context.select(&key.get_value());
-                }
-            }
+            on:keydown=on_keydown
         >
             {children()}
         </a>
