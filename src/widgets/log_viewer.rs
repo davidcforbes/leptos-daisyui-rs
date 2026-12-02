@@ -56,6 +56,10 @@ pub struct LogEntry {
     pub message: String,
 }
 
+fn entry_matches(entry: &LogEntry, level: &str, source: &str) -> bool {
+    (level == "all" || entry.level.label() == level) && (source == "all" || entry.source == source)
+}
+
 /// Fixed row height for the virtual scroller — log rows are single-line
 /// text inside a `py-0.5` container; 24px gives a comfortable line + padding.
 const ROW_HEIGHT_PX: usize = 24;
@@ -109,18 +113,7 @@ pub fn LogViewer(
         let source = source_filter.get();
 
         all.into_iter()
-            .filter(|e| {
-                if level != "all" {
-                    let entry_level = e.level.label();
-                    if entry_level != level {
-                        return false;
-                    }
-                }
-                if source != "all" && e.source != source {
-                    return false;
-                }
-                true
-            })
+            .filter(|e| entry_matches(e, &level, &source))
             .collect::<Vec<_>>()
     });
 
@@ -242,5 +235,52 @@ pub fn LogViewer(
                 }}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LogEntry, LogLevel, entry_matches};
+
+    fn entry() -> LogEntry {
+        LogEntry {
+            timestamp: "2026-12-02T00:00:00Z".to_string(),
+            level: LogLevel::Info,
+            source: "network".to_string(),
+            message: "Connected".to_string(),
+        }
+    }
+
+    #[test]
+    fn all_filters_match() {
+        assert!(entry_matches(&entry(), "all", "all"));
+    }
+
+    #[test]
+    fn level_filter_matches_only_exact_label() {
+        let entry = entry();
+
+        assert!(entry_matches(&entry, "INFO", "all"));
+        assert!(!entry_matches(&entry, "ERROR", "all"));
+        assert!(!entry_matches(&entry, "info", "all"));
+    }
+
+    #[test]
+    fn source_filter_matches_only_exact_source() {
+        let entry = entry();
+
+        assert!(entry_matches(&entry, "all", "network"));
+        assert!(!entry_matches(&entry, "all", "database"));
+        assert!(!entry_matches(&entry, "all", "Network"));
+    }
+
+    #[test]
+    fn combined_filters_require_both_matches() {
+        let entry = entry();
+
+        assert!(entry_matches(&entry, "INFO", "network"));
+        assert!(!entry_matches(&entry, "INFO", "database"));
+        assert!(!entry_matches(&entry, "ERROR", "network"));
+        assert!(!entry_matches(&entry, "ERROR", "database"));
     }
 }
