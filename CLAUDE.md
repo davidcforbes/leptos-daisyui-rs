@@ -786,4 +786,7 @@ is to keep this a path-dep-only internal library.
 
 ## Documentation
 
+**Product direction:** [`doc/roadmap.md`](./doc/roadmap.md) (owner-approved 2026-12-03): which
+consumers this crate serves, the priority order, and what triggers a revisit.
+
 Component documentation lives in `doc/components/` with markdown files for major components. Reference the daisyUI docs at https://daisyui.com/components/ for design specifications.
