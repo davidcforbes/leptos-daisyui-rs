@@ -4759,10 +4759,45 @@ async fn tab_click_selects_via_oracle() {
                     panelLabelledBy: document.getElementById(tab.getAttribute('aria-controls'))?.getAttribute('aria-labelledby'),
                 })),
                 visiblePanels: panels.filter(panel => !panel.hidden).map(panel => panel.textContent.trim()),
+                listHasTabsClass: list.classList.contains('tabs'),
+                chrome: tabs.map(tab => {
+                    const cs = getComputedStyle(tab);
+                    return {
+                        hasTabClass: tab.classList.contains('tab'),
+                        display: cs.display,
+                        paddingInline: parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight),
+                    };
+                }),
             };
         })()"#,
     )
     .await;
+    // ldui-uevn: the owner saw tabs render as one run of text. Each tab must
+    // carry daisyUI's `tab` class AND get its rules from the shipped stylesheet
+    // (an inline, unpadded box is exactly the run-together symptom).
+    assert_eq!(
+        initial["listHasTabsClass"],
+        json!(true),
+        "tablist lost .tabs: {initial}"
+    );
+    let chrome = initial["chrome"].as_array().expect("chrome array");
+    assert!(chrome.len() >= 3, "expected at least three tabs: {initial}");
+    for tab in chrome {
+        assert_eq!(
+            tab["hasTabClass"],
+            json!(true),
+            "a tab lost .tab: {initial}"
+        );
+        assert_ne!(
+            tab["display"],
+            json!("inline"),
+            "a tab is unstyled inline text: {initial}"
+        );
+        assert!(
+            tab["paddingInline"].as_f64().is_some_and(|p| p > 0.0),
+            "a tab has no padding, so labels run together: {initial}"
+        );
+    }
     assert_eq!(initial["mode"], json!("controlled"));
     assert_eq!(initial["listRole"], json!("tablist"));
     assert_eq!(initial["label"], json!("Basic tabs"));
