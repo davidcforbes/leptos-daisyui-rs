@@ -1311,6 +1311,15 @@ where
         RwSignal::new(column_store.with_value(|columns| {
             entity_header_descriptors(&preferences.get_untracked(), columns)
         }));
+    let compact_sort_columns = move || {
+        header_descriptors.with(|columns| {
+            columns
+                .iter()
+                .filter(|column| column.sortable)
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    };
     let has_compact_sort = move || {
         compact_filter_layout.get()
             && header_descriptors.with(|columns| columns.iter().any(|column| column.sortable))
@@ -2316,10 +2325,26 @@ where
                     aria-disabled=move || edit_locked.get().then_some("true")
                 >
                     <For
-                        each=move || header_descriptors.get().into_iter().filter(|column| column.sortable).collect::<Vec<_>>()
+                        each=compact_sort_columns
                         key=|column| column.id
                         children=move |column| {
                             let column_id = column.id;
+                            let compact_direction = move || {
+                                preferences.with(|preferences| {
+                                    preferences
+                                        .sort
+                                        .direction_for(column_id)
+                                        .map(|direction| direction.aria_value())
+                                })
+                            };
+                            let compact_priority = move || {
+                                preferences.with(|preferences| {
+                                    preferences
+                                        .sort
+                                        .priority_for(column_id)
+                                        .map(|priority| priority.to_string())
+                                })
+                            };
                             let sort_label = move || preferences.with(|preferences| {
                                 texts.with(|texts| sort_accessible_label(
                                     &preferences.sort,
@@ -2332,15 +2357,11 @@ where
                                 <Button
                                     class="btn-ghost btn-sm h-auto min-h-6 min-w-6 max-w-full gap-1 whitespace-normal py-1 text-left text-table-filter-content hover:!bg-table-filter focus-visible:!bg-table-filter active:!bg-table-filter focus-visible:!outline-table-filter-content forced-colors:text-[CanvasText] forced-colors:focus-visible:!outline-[CanvasText]"
                                     attr:data-entity-compact-sort-column=column_id
-                                    attr:data-entity-compact-sort-direction=move || preferences.with(|preferences| {
-                                        preferences.sort.direction_for(column_id).map(|direction| direction.aria_value())
-                                    })
-                                    attr:data-entity-compact-sort-priority=move || preferences.with(|preferences| {
-                                        preferences.sort.priority_for(column_id).map(|priority| priority.to_string())
-                                    })
+                                    attr:data-entity-compact-sort-direction=compact_direction
+                                    attr:data-entity-compact-sort-priority=compact_priority
                                     attr:aria-label=sort_label
-                                    on:keydown=move |event| on_sort_keydown(column_id, event)
-                                    on_click=Callback::new(move |event| on_sort_click(column_id, event))
+                                    on:keydown=move |event: web_sys::KeyboardEvent| on_sort_keydown(column_id, event)
+                                    on_click=Callback::new(move |event: web_sys::MouseEvent| on_sort_click(column_id, event))
                                 >
                                     <span class="min-w-0 break-words">{move || current_header(&header_descriptors, column_id)}</span>
                                     <span
@@ -2967,8 +2988,8 @@ where
                                                     class="btn-ghost btn-xs h-auto !min-h-0 w-full justify-start gap-1 rounded-sm px-0 py-1 text-left font-semibold text-table-header-content !shadow-none hover:bg-white/15 focus-visible:!bg-table-header active:!bg-table-header focus-visible:!outline-table-header-content forced-colors:text-[CanvasText] forced-colors:focus-visible:!outline-[CanvasText]"
                                                     attr:data-entity-sort-column=column_id
                                                     attr:aria-label=sort_label
-                                                    on:keydown=move |event| on_sort_keydown(column_id, event)
-                                                    on_click=Callback::new(move |event| on_sort_click(column_id, event))
+                                                    on:keydown=move |event: web_sys::KeyboardEvent| on_sort_keydown(column_id, event)
+                                                    on_click=Callback::new(move |event: web_sys::MouseEvent| on_sort_click(column_id, event))
                                                 >
                                                     <span
                                                         class=move || merge_classes!(

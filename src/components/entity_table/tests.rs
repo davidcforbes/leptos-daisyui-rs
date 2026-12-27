@@ -730,8 +730,12 @@ fn compact_sort_markup_keeps_desktop_hooks_and_live_summary_distinct() {
     let start = source.find("<Show when=has_compact_sort>").unwrap();
     let compact = &source[start..];
     let compact = &compact[..compact.find("</Show>").unwrap()];
-    assert!(compact.contains("column.sortable"));
-    assert!(compact.contains("header_descriptors.get()"));
+    assert!(compact.contains("each=compact_sort_columns"));
+    let columns_start = source.find("let compact_sort_columns = move || {").unwrap();
+    let columns = &source[columns_start..];
+    let columns = &columns[..columns.find("};").unwrap()];
+    assert!(columns.contains("header_descriptors.with("));
+    assert!(columns.contains(".filter(|column| column.sortable)"));
     assert!(compact.contains("lg:hidden"));
     assert!(compact.contains("flex-wrap"));
     assert!(compact.contains("inert=move || edit_locked.get()"));
