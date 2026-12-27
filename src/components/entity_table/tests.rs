@@ -697,6 +697,60 @@ fn sort_clicks_cycle_system_ascending_descending_system() {
 }
 
 #[test]
+fn shared_sort_indicators_follow_plain_and_additive_cycles() {
+    use super::component::sort_indicator;
+
+    let mut sort = EntitySort::System;
+    assert_eq!(sort_indicator(&sort, "client"), "↕");
+    sort = next_sort(&sort, "client", true);
+    assert_eq!(sort_indicator(&sort, "client"), "▲1");
+    sort = next_sort_additive(&sort, "rank", true);
+    assert_eq!(sort_indicator(&sort, "client"), "▲1");
+    assert_eq!(sort_indicator(&sort, "rank"), "▲2");
+    sort = next_sort_additive(&sort, "rank", true);
+    assert_eq!(sort_indicator(&sort, "rank"), "▼2");
+    sort = next_sort_additive(&sort, "rank", true);
+    assert_eq!(sort_indicator(&sort, "rank"), "↕");
+    sort = next_sort(&sort, "client", true);
+    assert_eq!(sort_indicator(&sort, "client"), "▼1");
+    sort = next_sort(&sort, "client", true);
+    assert_eq!(sort_indicator(&sort, "client"), "↕");
+    assert!(sort.is_system());
+}
+
+#[test]
+fn compact_sort_markup_keeps_desktop_hooks_and_live_summary_distinct() {
+    let source = include_str!("component.rs");
+    let start = source
+        .find("<Show when=move || compact_filter_layout.get()>")
+        .unwrap();
+    let compact = &source[start..];
+    let compact = &compact[..compact.find("</Show>").unwrap()];
+    assert!(compact.contains("column.sortable"));
+    assert!(compact.contains("header_descriptors.get()"));
+    assert!(compact.contains("lg:hidden"));
+    assert!(compact.contains("flex-wrap"));
+    assert!(compact.contains("inert=move || edit_locked.get()"));
+    assert!(compact.contains("aria-disabled=move || edit_locked.get().then_some(\"true\")"));
+    assert!(compact.contains("aria-labelledby=move || sort_summary_id.get()"));
+    assert!(!compact.contains("aria-sort="));
+    assert!(!compact.contains("data-entity-sort-column="));
+    assert!(!compact.contains("data-entity-sort-indicator="));
+    assert!(source.contains("format!(\"{}-sort-summary\", table_control_id.get())"));
+    assert!(source.contains("id=move || sort_summary_id.get()"));
+    assert!(source.contains("aria-live=\"polite\""));
+    for handler in [
+        "on_sort_keydown(column_id, event)",
+        "on_sort_click(column_id, event)",
+    ] {
+        assert!(compact.contains(handler));
+        assert_eq!(source.matches(handler).count(), 2);
+    }
+    assert_eq!(source.matches("data-entity-sort-column=").count(), 1);
+    assert_eq!(source.matches("data-entity-sort-indicator=").count(), 1);
+}
+
+#[test]
 fn legacy_sort_variants_remain_constructible_and_matchable() {
     let ascending = EntitySort::ascending("rank");
     assert!(matches!(

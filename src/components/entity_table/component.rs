@@ -1312,6 +1312,37 @@ where
             entity_header_descriptors(&preferences.get_untracked(), columns)
         }));
     let current_page = RwSignal::new(0_usize);
+    let on_sort_keydown = move |column_id: &str, event: web_sys::KeyboardEvent| {
+        if !event.shift_key() || !matches!(event.key().as_str(), "Enter" | " " | "Spacebar") {
+            return;
+        }
+        if edit_locked.get_untracked() {
+            event.prevent_default();
+            event.stop_propagation();
+            return;
+        }
+        event.prevent_default();
+        event.stop_propagation();
+        preferences.update(|preferences| {
+            preferences.sort = next_sort_additive(&preferences.sort, column_id, true);
+        });
+        current_page.set(0);
+    };
+    let on_sort_click = move |column_id: &str, event: web_sys::MouseEvent| {
+        if edit_locked.get_untracked() {
+            event.prevent_default();
+            event.stop_propagation();
+            return;
+        }
+        preferences.update(|preferences| {
+            preferences.sort = if event.shift_key() {
+                next_sort_additive(&preferences.sort, column_id, true)
+            } else {
+                next_sort(&preferences.sort, column_id, true)
+            };
+        });
+        current_page.set(0);
+    };
     let previous_dataset = StoredValue::new(dataset_identity.get_untracked());
     let resize_drag = RwSignal::new(Option::<ResizeDrag>::None);
     let focus_record = RwSignal::new_local(Option::<EntityFocusRecord>::None);
@@ -1334,6 +1365,7 @@ where
     let minted_control_id = next_entity_control_id();
     let table_control_id: Signal<String> =
         Signal::derive(move || resolve_entity_control_id(control_id.get(), &minted_control_id));
+    let sort_summary_id = Signal::derive(move || format!("{}-sort-summary", table_control_id.get()));
     // Stable per-instance id prefix for the saved-filters bar and its dialog
     // (`labelled_by` target, dialog field ids), minted with the same counter
     // so two tables on one page never collide.
@@ -2269,6 +2301,56 @@ where
                     </section>
                 })
             }}
+            <Show when=move || compact_filter_layout.get()>
+                <div
+                    class="flex min-w-0 shrink-0 flex-wrap gap-2 rounded-box border border-table-grid bg-table-filter p-3 text-table-filter-content lg:hidden forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
+                    role="group"
+                    aria-labelledby=move || sort_summary_id.get()
+                    data-entity-compact-sort="true"
+                    inert=move || edit_locked.get()
+                    aria-disabled=move || edit_locked.get().then_some("true")
+                >
+                    <For
+                        each=move || header_descriptors.get().into_iter().filter(|column| column.sortable).collect::<Vec<_>>()
+                        key=|column| column.id
+                        children=move |column| {
+                            let column_id = column.id;
+                            let sort_label = move || preferences.with(|preferences| {
+                                texts.with(|texts| sort_accessible_label(
+                                    &preferences.sort,
+                                    column_id,
+                                    &current_header(&header_descriptors, column_id),
+                                    texts,
+                                ))
+                            });
+                            view! {
+                                <Button
+                                    class="btn-ghost btn-sm h-auto min-h-6 min-w-6 max-w-full gap-1 whitespace-normal py-1 text-left text-table-filter-content hover:!bg-table-filter focus-visible:!bg-table-filter active:!bg-table-filter focus-visible:!outline-table-filter-content forced-colors:text-[CanvasText] forced-colors:focus-visible:!outline-[CanvasText]"
+                                    attr:data-entity-compact-sort-column=column_id
+                                    attr:data-entity-compact-sort-direction=move || preferences.with(|preferences| {
+                                        preferences.sort.direction_for(column_id).map(|direction| direction.aria_value())
+                                    })
+                                    attr:data-entity-compact-sort-priority=move || preferences.with(|preferences| {
+                                        preferences.sort.priority_for(column_id).map(|priority| priority.to_string())
+                                    })
+                                    attr:aria-label=sort_label
+                                    on:keydown=move |event| on_sort_keydown(column_id, event)
+                                    on_click=Callback::new(move |event| on_sort_click(column_id, event))
+                                >
+                                    <span class="min-w-0 break-words">{move || current_header(&header_descriptors, column_id)}</span>
+                                    <span
+                                        aria-hidden="true"
+                                        data-entity-compact-sort-indicator="true"
+                                        class="inline-flex w-6 shrink-0 justify-center text-xs"
+                                    >
+                                        {move || preferences.with(|preferences| sort_indicator(&preferences.sort, column_id))}
+                                    </span>
+                                </Button>
+                            }
+                        }
+                    />
+                </div>
+            </Show>
             // ldui-q85o (owner ruling, 2026-09-22): ONE quick-action row with
             // two clusters. LEFT: the caller's leading slot, then Save Filter
             // (always enabled) immediately followed by the saved-filter badges
@@ -2723,7 +2805,12 @@ where
                 </div>
             </div>
 
-            <p class="sr-only" aria-live="polite" data-entity-sort-summary="true">
+            <p
+                id=move || sort_summary_id.get()
+                class="sr-only"
+                aria-live="polite"
+                data-entity-sort-summary="true"
+            >
                 {move || column_store.with_value(|columns| {
                     preferences.with(|preferences| {
                         texts.with(|texts| sort_summary(&preferences.sort, columns, texts))
@@ -2875,51 +2962,8 @@ where
                                                     class="btn-ghost btn-xs h-auto !min-h-0 w-full justify-start gap-1 rounded-sm px-0 py-1 text-left font-semibold text-table-header-content !shadow-none hover:bg-white/15 focus-visible:!bg-table-header active:!bg-table-header focus-visible:!outline-table-header-content forced-colors:text-[CanvasText] forced-colors:focus-visible:!outline-[CanvasText]"
                                                     attr:data-entity-sort-column=column_id
                                                     attr:aria-label=sort_label
-                                                    on:keydown=move |event: web_sys::KeyboardEvent| {
-                                                        if !event.shift_key()
-                                                            || !matches!(event.key().as_str(), "Enter" | " " | "Spacebar")
-                                                        {
-                                                            return;
-                                                        }
-                                                        if edit_locked.get_untracked() {
-                                                            event.prevent_default();
-                                                            event.stop_propagation();
-                                                            return;
-                                                        }
-                                                        event.prevent_default();
-                                                        event.stop_propagation();
-                                                        preferences.update(|preferences| {
-                                                            preferences.sort = next_sort_additive(
-                                                                &preferences.sort,
-                                                                column_id,
-                                                                true,
-                                                            );
-                                                        });
-                                                        current_page.set(0);
-                                                    }
-                                                    on_click=Callback::new(move |event: web_sys::MouseEvent| {
-                                                        if edit_locked.get_untracked() {
-                                                            event.prevent_default();
-                                                            event.stop_propagation();
-                                                            return;
-                                                        }
-                                                        preferences.update(|preferences| {
-                                                            preferences.sort = if event.shift_key() {
-                                                                next_sort_additive(
-                                                                    &preferences.sort,
-                                                                    column_id,
-                                                                    true,
-                                                                )
-                                                            } else {
-                                                                next_sort(
-                                                                    &preferences.sort,
-                                                                    column_id,
-                                                                    true,
-                                                                )
-                                                            };
-                                                        });
-                                                        current_page.set(0);
-                                                    })
+                                                    on:keydown=move |event| on_sort_keydown(column_id, event)
+                                                    on_click=Callback::new(move |event| on_sort_click(column_id, event))
                                                 >
                                                     <span
                                                         class=move || merge_classes!(
@@ -2934,19 +2978,7 @@ where
                                                             data-entity-sort-indicator="true"
                                                             class="inline-flex w-6 shrink-0 justify-center text-xs"
                                                         >
-                                                            {move || preferences.with(|preferences| {
-                                                                let Some(direction) = preferences.sort.direction_for(column_id) else {
-                                                                    return "↕".to_owned();
-                                                                };
-                                                                let marker = match direction {
-                                                                    EntitySortDirection::Ascending => "▲",
-                                                                    EntitySortDirection::Descending => "▼",
-                                                                };
-                                                                format!(
-                                                                    "{marker}{}",
-                                                                    preferences.sort.priority_for(column_id).unwrap_or(1)
-                                                                )
-                                                            })}
+                                                            {move || preferences.with(|preferences| sort_indicator(&preferences.sort, column_id))}
                                                         </span>
                                                     </span>
                                                 </Button>
@@ -5060,6 +5092,17 @@ fn sort_direction_text(direction: EntitySortDirection, texts: &EntityTableTexts)
         EntitySortDirection::Ascending => &texts.ascending,
         EntitySortDirection::Descending => &texts.descending,
     }
+}
+
+pub(super) fn sort_indicator(sort: &EntitySort, column_id: &str) -> String {
+    let Some(direction) = sort.direction_for(column_id) else {
+        return "↕".to_owned();
+    };
+    let marker = match direction {
+        EntitySortDirection::Ascending => "▲",
+        EntitySortDirection::Descending => "▼",
+    };
+    format!("{marker}{}", sort.priority_for(column_id).unwrap_or(1))
 }
 
 fn sort_accessible_label(

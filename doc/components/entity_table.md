@@ -1634,6 +1634,19 @@ direction and one-based priority. Only the primary header carries `aria-sort`,
 as required for a table with one primary ordering; a polite live summary
 announces the complete clause sequence.
 
+Below `lg` (1024px), a compact wrapping sort bar sits next to the responsive
+filter panel above the table. One button per visible sortable column keeps all
+sort choices discoverable without opening another menu, while wrapping keeps
+24px minimum targets within narrow containers. The bar uses the same click and
+Shift+Enter/Space handlers, sort state, priority markers, and accessible labels
+as the desktop headers; activating either layout resets pagination. During
+editing the bar is inert and refuses activations. Its accessible group name
+references the existing live sort summary through a per-table control id, so
+no new `EntityTableTexts` fields or consumer page code are required. Compact
+buttons use only `data-entity-compact-sort-*` hooks; desktop header hooks remain
+exclusive to the header. The bar is mounted only in compact layout and also
+carries `lg:hidden`.
+
 Resizable headers expose focusable vertical separators with `aria-valuemin`,
 `aria-valuemax`, and live `aria-valuenow`/`aria-valuetext` semantics. Left and
 Right resize by 16 pixels, while Home and End select the allowed minimum and

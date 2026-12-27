@@ -1732,6 +1732,350 @@ async fn viewport_fit_paging_remeasures_without_persisting_or_nesting_scroll() {
     assert_no_browser_errors(&harness, "EntityTable viewport-fit paging").await;
 }
 
+// This fixture declares four text-sortable columns and one action column.
+// Expected rows below come from demo_rows' 72 records, independent of the
+// component's sorting/projection implementation.
+async fn assert_responsive_sort_state(
+    harness: &pixelproof_web::Harness,
+    clauses: &[(&str, &str)],
+    compact: bool,
+) {
+    let expected_sort: Vec<_> = clauses
+        .iter()
+        .map(|(column, direction)| json!({ "column": column, "direction": direction }))
+        .collect();
+    assert_eq!(
+        oracle(harness).await["state"]["entity_table.preferences"]["sort"],
+        json!(expected_sort)
+    );
+    let mut expected_indices: Vec<usize> = (0..72).collect();
+    expected_indices.sort_by(|left, right| {
+        for &(column, direction) in clauses {
+            let order = match column {
+                "client" => left.cmp(right),
+                "status" => left.is_multiple_of(3).cmp(&right.is_multiple_of(3)),
+                _ => panic!("unexpected fixture sort: {column}"),
+            };
+            let order = if direction == "descending" {
+                order.reverse()
+            } else {
+                order
+            };
+            if !order.is_eq() {
+                return order;
+            }
+        }
+        left.cmp(right)
+    });
+    let keys = eval_json(
+        harness,
+        r#"Array.from(document.querySelectorAll('[data-entity-table-grid] tbody tr[data-entity-row-key]')).map(row => row.dataset.entityRowKey)"#,
+    )
+    .await;
+    let count = keys.as_array().unwrap().len();
+    assert!(count > 0);
+    let expected_keys: Vec<_> = expected_indices[..count]
+        .iter()
+        .map(|index| format!("office-mx-{index:03}"))
+        .collect();
+    assert_eq!(keys, json!(expected_keys), "sort must also reset to page one");
+
+    let mut summary_clauses = Vec::new();
+    for (column, header) in [
+        ("client", "Client"),
+        ("status", "Status"),
+        ("case_type", "Case type"),
+        ("received", "Received"),
+    ] {
+        let prefix = if compact { "compact-sort" } else { "sort" };
+        let state = eval_json(
+            harness,
+            &format!(
+                r#"(() => {{
+                    const button = document.querySelector('[data-entity-{prefix}-column="{column}"]');
+                    const desktop = document.querySelector('[data-entity-sort-column="{column}"]');
+                    const owner = {compact} ? button : button.closest('th');
+                    return {{
+                        visible: button.checkVisibility({{visibilityProperty:true}}),
+                        direction: owner.getAttribute('data-entity-{prefix}-direction'),
+                        priority: owner.getAttribute('data-entity-{prefix}-priority'),
+                        indicator: button.querySelector('[data-entity-{prefix}-indicator]').textContent.trim(),
+                        label: button.getAttribute('aria-label'),
+                        desktopLabel: desktop.getAttribute('aria-label'),
+                        buttonAriaSort: button.getAttribute('aria-sort'),
+                        headerAriaSort: desktop.closest('th').getAttribute('aria-sort'),
+                    }};
+                }})()"#,
+            ),
+        )
+        .await;
+        assert_eq!(state["visible"], true, "{column}: {state}");
+        assert_eq!(state["buttonAriaSort"], Value::Null);
+        assert_eq!(state["label"], state["desktopLabel"]);
+        if let Some(priority) = clauses.iter().position(|(id, _)| *id == column) {
+            let direction = clauses[priority].1;
+            let glyph = if direction == "ascending" { "▲" } else { "▼" };
+            assert_eq!(state["direction"], direction);
+            assert_eq!(state["priority"], (priority + 1).to_string());
+            assert_eq!(state["indicator"], format!("{glyph}{}", priority + 1));
+            assert_eq!(
+                state["headerAriaSort"],
+                if priority == 0 {
+                    json!(direction)
+                } else {
+                    Value::Null
+                }
+            );
+            assert!(state["label"].as_str().unwrap().contains(&format!(
+                "{header}: Currently sorted {direction} at priority {} of {}",
+                priority + 1,
+                clauses.len()
+            )));
+            summary_clauses.push((
+                priority,
+                format!("priority {}: {header} {direction}", priority + 1),
+            ));
+        } else {
+            assert_eq!(state["direction"], Value::Null);
+            assert_eq!(state["priority"], Value::Null);
+            assert_eq!(state["indicator"], "↕");
+            assert_eq!(state["headerAriaSort"], Value::Null);
+            assert!(state["label"].as_str().unwrap().starts_with(&format!(
+                "{header}: Not currently sorted. Activate to sort ascending as the only sort."
+            )));
+        }
+    }
+    summary_clauses.sort_by_key(|(priority, _)| *priority);
+    let expected_summary = if summary_clauses.is_empty() {
+        "System order".to_owned()
+    } else {
+        format!(
+            "Sorted by {}",
+            summary_clauses
+                .into_iter()
+                .map(|(_, clause)| clause)
+                .collect::<Vec<_>>()
+                .join(", then ")
+        )
+    };
+    assert_eq!(
+        eval_json(
+            harness,
+            "document.querySelector('[data-entity-sort-summary]').textContent.trim()",
+        )
+        .await,
+        expected_summary
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires release demo server (cargo xtask test-client-snapshot)"]
+async fn compact_sort_controls_share_keyboard_state_and_preserve_desktop_headers() {
+    let harness = harness_at("/components/client-snapshot-list").await;
+    begin_browser_error_capture(&harness).await;
+    harness
+        .set_viewport(ViewportSize::new(1280, 800))
+        .await
+        .unwrap();
+    wait_for_selector(
+        &harness,
+        "[data-entity-table-grid] tbody tr[data-entity-row-key]",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let mut desktop_geometry = Vec::new();
+    for column in ["client", "status", "case_type", "received"] {
+        let selector = format!("[data-entity-sort-column='{column}']");
+        desktop_geometry.push(common::table_header_focus::measure(&harness, &selector).await);
+    }
+    harness
+        .set_viewport(ViewportSize::new(390, 844))
+        .await
+        .unwrap();
+    wait_for_selector(&harness, "[data-entity-compact-sort-column='status']").await;
+    let compact = eval_json(
+        &harness,
+        r#"(() => {
+            const group = document.querySelector('[data-entity-compact-sort]');
+            group.scrollIntoView({block:'center'});
+            const summary = document.querySelector('[data-entity-sort-summary]');
+            const buttons = [...group.querySelectorAll('[data-entity-compact-sort-column]')];
+            return {
+                ids: buttons.map(button => button.dataset.entityCompactSortColumn),
+                visible: buttons.every(button => button.checkVisibility({visibilityProperty:true})),
+                targets: buttons.every(button => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.width >= 24 && rect.height >= 24;
+                }),
+                theadHidden: !document.querySelector('[data-entity-table-grid] thead').checkVisibility({visibilityProperty:true}),
+                panelControls: document.querySelectorAll('[data-entity-responsive-filter-panel] [data-entity-filter-control]').length,
+                headerControls: document.querySelectorAll('[data-entity-column-filter-row] [data-entity-filter-control]').length,
+                labelled: group.getAttribute('role') === 'group' && group.getAttribute('aria-labelledby') === summary.id,
+                uniqueSummary: !!summary.id && document.querySelectorAll('#' + CSS.escape(summary.id)).length === 1,
+                live: summary.getAttribute('aria-live'),
+                noOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+                noDesktopHooks: !group.querySelector('[data-entity-sort-column], [data-entity-sort-indicator]'),
+            };
+        })()"#,
+    )
+    .await;
+    assert_eq!(
+        compact,
+        json!({
+            "ids": ["client", "status", "case_type", "received"],
+            "visible": true,
+            "targets": true,
+            "theadHidden": true,
+            "panelControls": 3,
+            "headerControls": 0,
+            "labelled": true,
+            "uniqueSummary": true,
+            "live": "polite",
+            "noOverflow": true,
+            "noDesktopHooks": true,
+        })
+    );
+    assert_responsive_sort_state(&harness, &[], true).await;
+    common::axe::assert_axe_clean(&harness, None, "compact sort controls at 390px").await;
+    common::axe::assert_contrast_clean(
+        &harness,
+        Some("[data-entity-compact-sort]"),
+        "compact sort controls at 390px",
+    )
+    .await;
+
+    // Begin on page two so the first sort also proves pagination reset.
+    harness
+        .page()
+        .find_element("[data-entity-page='next']")
+        .await
+        .unwrap()
+        .focus()
+        .await
+        .unwrap();
+    harness.press_key_sequence(&[Key::Enter]).await.unwrap();
+    assert_eq!(
+        eval_json(
+            &harness,
+            "document.querySelector('[data-entity-page=\"2\"]').getAttribute('aria-current')",
+        )
+        .await,
+        "page"
+    );
+    harness
+        .page()
+        .find_element("[data-entity-compact-sort-column='status']")
+        .await
+        .unwrap()
+        .focus()
+        .await
+        .unwrap();
+    harness.press_key_sequence(&[Key::Enter]).await.unwrap();
+    assert_responsive_sort_state(&harness, &[("status", "ascending")], true).await;
+    harness
+        .page()
+        .find_element("[data-entity-compact-sort-column='client']")
+        .await
+        .unwrap()
+        .focus()
+        .await
+        .unwrap();
+    for direction in ["ascending", "descending"] {
+        shift_enter(&harness).await;
+        assert_responsive_sort_state(
+            &harness,
+            &[("status", "ascending"), ("client", direction)],
+            true,
+        )
+        .await;
+    }
+    shift_enter(&harness).await;
+    assert_responsive_sort_state(&harness, &[("status", "ascending")], true).await;
+    harness
+        .page()
+        .find_element("[data-entity-compact-sort-column='status']")
+        .await
+        .unwrap()
+        .focus()
+        .await
+        .unwrap();
+    harness.press_key_sequence(&[Key::Enter]).await.unwrap();
+    assert_responsive_sort_state(&harness, &[("status", "descending")], true).await;
+    harness.press_key_sequence(&[Key::Space]).await.unwrap();
+    assert_responsive_sort_state(&harness, &[], true).await;
+    harness.press_key_sequence(&[Key::Enter]).await.unwrap();
+    harness
+        .page()
+        .find_element("[data-entity-compact-sort-column='client']")
+        .await
+        .unwrap()
+        .focus()
+        .await
+        .unwrap();
+    shift_enter(&harness).await;
+
+    harness
+        .set_viewport(ViewportSize::new(1280, 800))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        eval_json(
+            &harness,
+            "document.querySelectorAll('[data-entity-compact-sort]').length",
+        )
+        .await,
+        0
+    );
+    assert_responsive_sort_state(
+        &harness,
+        &[("status", "ascending"), ("client", "ascending")],
+        false,
+    )
+    .await;
+    for (column, before) in ["client", "status", "case_type", "received"]
+        .into_iter()
+        .zip(desktop_geometry)
+    {
+        let selector = format!("[data-entity-sort-column='{column}']");
+        let after = common::table_header_focus::measure(&harness, &selector).await;
+        for dimension in ["width", "height"] {
+            assert_eq!(before[dimension], after[dimension], "{column} {dimension}");
+        }
+    }
+    mark_entity_table_geometry(&harness).await;
+    click(&harness, "[data-entity-sort-column='client']").await;
+    assert_responsive_sort_state(&harness, &[("client", "descending")], false).await;
+    assert_entity_table_geometry_unchanged(
+        &compare_entity_table_geometry(&harness).await,
+        "desktop sort after compact round trip",
+    );
+    harness
+        .set_viewport(ViewportSize::new(390, 844))
+        .await
+        .unwrap();
+    wait_for_selector(&harness, "[data-entity-compact-sort-column='client']").await;
+    assert_responsive_sort_state(&harness, &[("client", "descending")], true).await;
+
+    // Visibility and order come from the same descriptors as the header.
+    click(&harness, "[data-entity-column-chooser]").await;
+    click(&harness, "[role='menu'] [data-entity-column='received']").await;
+    click(
+        &harness,
+        "[data-entity-column-order='status'][data-entity-column-move='later']",
+    )
+    .await;
+    assert_eq!(
+        eval_json(
+            &harness,
+            "Array.from(document.querySelectorAll('[data-entity-compact-sort-column]')).map(button => button.dataset.entityCompactSortColumn)",
+        )
+        .await,
+        json!(["client", "case_type", "status"])
+    );
+    assert_no_browser_errors(&harness, "compact and desktop sort parity").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires demo dev server (cargo xtask test-client-snapshot)"]
 async fn controlled_preferences_reorder_columns_and_compose_sort_clauses() {
