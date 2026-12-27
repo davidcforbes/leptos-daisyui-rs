@@ -1778,7 +1778,11 @@ async fn assert_responsive_sort_state(
         .iter()
         .map(|index| format!("office-mx-{index:03}"))
         .collect();
-    assert_eq!(keys, json!(expected_keys), "sort must also reset to page one");
+    assert_eq!(
+        keys,
+        json!(expected_keys),
+        "sort must also reset to page one"
+    );
 
     let mut summary_clauses = Vec::new();
     for (column, header) in [
@@ -1814,7 +1818,11 @@ async fn assert_responsive_sort_state(
         assert_eq!(state["label"], state["desktopLabel"]);
         if let Some(priority) = clauses.iter().position(|(id, _)| *id == column) {
             let direction = clauses[priority].1;
-            let glyph = if direction == "ascending" { "▲" } else { "▼" };
+            let glyph = if direction == "ascending" {
+                "▲"
+            } else {
+                "▼"
+            };
             assert_eq!(state["direction"], direction);
             assert_eq!(state["priority"], (priority + 1).to_string());
             assert_eq!(state["indicator"], format!("{glyph}{}", priority + 1));

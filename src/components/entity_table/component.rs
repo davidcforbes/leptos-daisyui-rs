@@ -1369,7 +1369,8 @@ where
     let minted_control_id = next_entity_control_id();
     let table_control_id: Signal<String> =
         Signal::derive(move || resolve_entity_control_id(control_id.get(), &minted_control_id));
-    let sort_summary_id = Signal::derive(move || format!("{}-sort-summary", table_control_id.get()));
+    let sort_summary_id =
+        Signal::derive(move || format!("{}-sort-summary", table_control_id.get()));
     // Stable per-instance id prefix for the saved-filters bar and its dialog
     // (`labelled_by` target, dialog field ids), minted with the same counter
     // so two tables on one page never collide.
