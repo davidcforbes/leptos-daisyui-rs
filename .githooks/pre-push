@@ -3,7 +3,12 @@
 # Enable per clone with:  git config core.hooksPath .githooks
 # See doc/ci-cd.md.
 
-if command -v cargo >/dev/null 2>&1; then
+# LDUI_PREPUSH_SKIP_VERIFY=1 skips the local run: for a session whose gate for this push runs on a build
+# server (the beadloop gates every pushed commit on office-builder and compiles nothing on the PC).
+# It skips only this advisory check; the gate itself is still required before anything lands.
+if [ "${LDUI_PREPUSH_SKIP_VERIFY:-}" = "1" ]; then
+    echo "[pre-push] cargo xtask verify skipped (LDUI_PREPUSH_SKIP_VERIFY=1): the gate runs on the build server." >&2
+elif command -v cargo >/dev/null 2>&1; then
     echo "[pre-push] cargo xtask verify (advisory) ..."
     if cargo xtask verify; then
         echo "[pre-push] gate green."

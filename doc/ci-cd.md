@@ -670,6 +670,10 @@ any consumer-visible effect.
 [`.githooks/pre-push`](../.githooks/pre-push) runs `cargo xtask verify`; that
 quality-check portion reports failures without blocking the push. The same
 file also contains a managed Beads hook whose failure can block the push.
+Set `LDUI_PREPUSH_SKIP_VERIFY=1` to skip the local `cargo xtask verify` when the
+gate for the pushed commit runs on a build server instead (the beadloop does
+this: it gates on office-builder and compiles nothing on the PC). The variable
+skips only the advisory check, never the gate that a landing requires.
 Enable per clone:
 
 ```bash
