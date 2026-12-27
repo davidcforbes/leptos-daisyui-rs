@@ -721,9 +721,13 @@ fn shared_sort_indicators_follow_plain_and_additive_cycles() {
 #[test]
 fn compact_sort_markup_keeps_desktop_hooks_and_live_summary_distinct() {
     let source = include_str!("component.rs");
-    let start = source
-        .find("<Show when=move || compact_filter_layout.get()>")
-        .unwrap();
+    let condition_start = source.find("let has_compact_sort = move || {").unwrap();
+    let condition = &source[condition_start..];
+    let condition = &condition[..condition.find("};").unwrap()];
+    assert!(condition.contains("compact_filter_layout.get()"));
+    assert!(condition.contains("&& header_descriptors.with("));
+    assert!(condition.contains("columns.iter().any(|column| column.sortable)"));
+    let start = source.find("<Show when=has_compact_sort>").unwrap();
     let compact = &source[start..];
     let compact = &compact[..compact.find("</Show>").unwrap()];
     assert!(compact.contains("column.sortable"));

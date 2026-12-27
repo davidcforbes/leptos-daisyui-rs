@@ -1311,6 +1311,10 @@ where
         RwSignal::new(column_store.with_value(|columns| {
             entity_header_descriptors(&preferences.get_untracked(), columns)
         }));
+    let has_compact_sort = move || {
+        compact_filter_layout.get()
+            && header_descriptors.with(|columns| columns.iter().any(|column| column.sortable))
+    };
     let current_page = RwSignal::new(0_usize);
     let on_sort_keydown = move |column_id: &str, event: web_sys::KeyboardEvent| {
         if !event.shift_key() || !matches!(event.key().as_str(), "Enter" | " " | "Spacebar") {
@@ -2301,7 +2305,7 @@ where
                     </section>
                 })
             }}
-            <Show when=move || compact_filter_layout.get()>
+            <Show when=has_compact_sort>
                 <div
                     class="flex min-w-0 shrink-0 flex-wrap gap-2 rounded-box border border-table-grid bg-table-filter p-3 text-table-filter-content lg:hidden forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
                     role="group"
