@@ -21,6 +21,9 @@ Welcome to the comprehensive documentation for leptos-daisyui-rs - a type-safe, 
 
 ## Research and proposals
 
+- **[Unmaintained dependency decisions](./dependencies/unmaintained-libraries-2026-12.md)** -
+  Chrono, paste and proc-macro-error2: dependency evidence, replacement choices,
+  and implementation handoffs (ldui-9ler).
 - **[Browser softphones and a client calling workspace](./research/2026-09-04-client-call-workspace.md)** -
   primary-source research comparing embedded softphones, programmable voice SDKs
   and SIP integration, with a proposed opinionated LDUI calling workflow and
